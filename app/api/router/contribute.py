@@ -32,6 +32,13 @@ def validate_contributor(session: SessionDep, user_id: uuid.UUID) -> Contributor
     raise HTTPException(detail="sorry, looks like your contribution profile has is pending activation, contact admin", status_code=status.HTTP_403_FORBIDDEN)
   return contributor
 
+@router.get("/validate", status_code=status.HTTP_200_OK)
+@limiter.limit("5/minute")
+def check_contributor_status(request: Request, session: SessionDep, current_user: CurrentUser):
+  """Endpoint to check if a user is a contributor"""
+  _ = validate_contributor(session=session, user_id=current_user.id)
+  return
+
 # register to be a contributor
 @router.post("/register", status_code=status.HTTP_200_OK)
 @limiter.limit("5/minute")

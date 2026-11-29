@@ -2,7 +2,7 @@
 
 from datetime import datetime
 import uuid
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlmodel import select
 
 from app.api.deps import SessionDep, CurrentUser
@@ -40,3 +40,14 @@ def get_user_stats(request: Request, session: SessionDep, user: CurrentUser):
   if not stats:
     return {"no_of_trips": 0, "distance_covered": 0, "total_spent": 0, "total_time": 0, "average_time": 0}
   return {"no_of_trips": stats.no_of_trips, "distance_covered": stats.distance_covered, "total_spent": stats.total_spent, "total_time": stats.total_time, "average_time": stats.total_time / stats.no_of_trips if stats.no_of_trips else 0}
+
+@router.post("/profile/add-fullname")
+@limiter.limit("5/minute")
+def add_fullname(request: Request, session: SessionDep, current_user: CurrentUser, name: str):
+  """Add a fullname for a user if it was not created during sign-up"""
+  if current_user.full_name:
+    raise HTTPException(detail="This user's fullname has already been set", status_code=status.HTTP_409_CONFLICT)
+  current_user.full_name = name.strip()
+  session.add(current_user)
+  session.commit()
+  return current_user
