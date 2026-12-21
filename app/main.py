@@ -6,6 +6,7 @@ from time import perf_counter
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from starlette.concurrency import run_in_threadpool
 from sqlmodel import Session
 from sqlalchemy import text
@@ -19,6 +20,7 @@ from app.api.lib.sage_engine import initialize_routing, reset_routing, loader
 from app.core.db import engine
 
 logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,6 +38,7 @@ async def lifespan(app: FastAPI):
     reset_routing()
     engine.dispose()
 
+
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 app.state.limiter = limiter
 app.add_middleware(
@@ -48,20 +51,34 @@ app.add_middleware(
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+  """Report field errors without echoing passwords, tokens or submitted values."""
+  errors = [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]
+  return JSONResponse(status_code=422, content={"detail": errors})
+
+
 @app.middleware("http")
 async def log_request(request, call_next):
   """Log response status and duration using route templates that omit request values."""
   started = perf_counter()
   response = await call_next(request)
+  response.headers["X-Content-Type-Options"] = "nosniff"
+  response.headers["Referrer-Policy"] = "no-referrer"
+  if request.url.path.startswith(settings.API_V1_STR + "/"):
+    response.headers["Cache-Control"] = "no-store"
   route = request.scope.get("route")
   # Log route templates, excluding tokens, email path values and query strings.
   logger.info("%s %s status=%d duration_ms=%.1f", request.method, getattr(route, "path", "unmatched"), response.status_code, (perf_counter() - started) * 1000)
   return response
 
+
 @app.get("/health/live", include_in_schema=False)
 def liveness():
   """Report that the HTTP process can respond without checking external services."""
   return {"status": "ok"}
+
 
 @app.get("/health/ready", include_in_schema=False)
 def readiness():

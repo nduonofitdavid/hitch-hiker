@@ -2,34 +2,29 @@
 
 import uuid
 from typing import Literal
-from fastapi import APIRouter, HTTPException, Query, Request, status
-from sqlmodel import select, or_
+from fastapi import APIRouter, HTTPException, Query, Request, status, Depends
+from sqlmodel import select
 
-from app.api.deps import SessionDep, AdminDep
+from app.api.deps import SessionDep, AdminDep, get_current_superuser
 from app.api.validation import validate_geography, validate_route, validate_place, commit_changes, stage_audit, CONTRIBUTION_TARGETS, FLAG_TARGETS
 from app.core.rlimiter import limiter
-from app.models import Contributor, ContributorActivation, ContributorRecord, ContributorAction, ContributionStatus, ReviewDecision, Place, PlaceInUser, Stops, StopsIn, Route, RouteIn, User, FlagStatus, get_datetime_utc
+from app.models import Contributor, ContributorRecord, Place, User
+from app.schemas import ContributorActivation, ContributorAction, ContributionStatus, ReviewDecision, PlaceInUser, RouteIn, FlagStatus
 from app.utils import generate_contributor_approved_email, notify_by_email
+from app.services.moderator import proposal_payload, review_creation, review_place_edit, finish_review, archive
 
 router = APIRouter(prefix="/admin", tags=["moderation"])
 
-def archive(session, target):
-  """Stage target deactivation and disable connected routes for an archived stop."""
-  target.is_active = False
-  if isinstance(target, Stops):
-    for route in session.exec(select(Route).where(or_(Route.start == target.id, Route.end == target.id)).order_by(Route.id).with_for_update()).all():
-      route.is_active = False
-      session.add(route)
-  session.add(target)
 
-@router.get("/contributors")
+@router.get("/contributors", dependencies=[Depends(get_current_superuser)])
 @limiter.limit("10/minute")
-def contributors(request: Request, session: SessionDep, admin: AdminDep, is_enabled: bool | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
+def contributors(request: Request, session: SessionDep, is_enabled: bool | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
   """List contributor profiles filtered by activation state in a stable order."""
   query = select(Contributor)
   if is_enabled is not None:
     query = query.where(Contributor.is_enabled == is_enabled)
   return session.exec(query.order_by(Contributor.date_joined, Contributor.id).offset(offset).limit(limit)).all()
+
 
 @router.put("/contributors/{contributor_id}/activation")
 @limiter.limit("10/minute")
@@ -55,6 +50,7 @@ def activate_contributor(request: Request, session: SessionDep, admin: AdminDep,
       notify_by_email(email_to=user.email, prepare=generate_contributor_approved_email)
   return contributor
 
+
 @router.get("/contributions")
 @limiter.limit("10/minute")
 def contributions(request: Request, session: SessionDep, admin: AdminDep, contribution_status: ContributionStatus | None = None, contributor_id: uuid.UUID | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
@@ -66,57 +62,6 @@ def contributions(request: Request, session: SessionDep, admin: AdminDep, contri
     query = query.where(ContributorRecord.contributor_id == contributor_id)
   return session.exec(query.order_by(ContributorRecord.submitted_at, ContributorRecord.id).offset(offset).limit(limit)).all()
 
-def proposal_payload(record):
-  """Validate a recorded proposal against its target's input schema."""
-  schema = {"stop": StopsIn, "route": RouteIn, "place": PlaceInUser}[record.target_type]
-  try:
-    return schema.model_validate(record.proposed_changes)
-  except ValueError as exc:
-    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Contribution proposal needs reconciliation") from exc
-
-def comparable_payload(payload):
-  """Serialize a proposal with sorted transport modes for order-independent comparison."""
-  data = payload.model_dump(mode="json")
-  if "transport_mode" in data:
-    data["transport_mode"] = sorted(data["transport_mode"])
-  return data
-
-def review_creation(target, proposal, accept: bool):
-  """Accept an unchanged unpublished proposal or leave a rejected target inactive."""
-  if target.is_active:
-    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Contribution target is already active")
-  if accept:
-    if isinstance(target, Route):
-      current = RouteIn(start=target.start, end=target.end, time=target.time, price=target.price, transport_mode=[mode.id for mode in target.transport_modes])
-    elif isinstance(target, Place):
-      current = PlaceInUser.model_validate(target)
-    else:
-      current = StopsIn.model_validate(target)
-    if comparable_payload(current) != comparable_payload(proposal):
-      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission changed since its proposal was recorded; reconcile it before acceptance")
-    target.is_active = True
-
-def review_place_edit(record, target, proposal, accept: bool):
-  """Apply a canonical place proposal only if its original published data is current."""
-  if not isinstance(target, Place) or record.pending_place_id is None:
-    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Pending place edit is missing")
-  if accept:
-    current = PlaceInUser.model_validate(target).model_dump(mode="json")
-    if record.original_data != current:
-      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Place changed since this edit was submitted; submit a new edit")
-    target.sqlmodel_update(proposal.model_dump())
-
-def finish_review(session, admin, record, target, accept: bool):
-  """Commit the decision, target change, audit entry, and optional graph revision together."""
-  record.contribution_status = ContributionStatus.ACCEPTED if accept else ContributionStatus.DENIED
-  record.reviewed_by = admin.id
-  record.reviewed_at = get_datetime_utc()
-  session.add(record)
-  session.add(target)
-  stage_audit(session, admin, f"Contribution {record.id} {record.contribution_status.name.lower()}")
-  commit_changes(session, graph_changed=accept and isinstance(target, (Stops, Route)))
-  session.refresh(record)
-  return record
 
 @router.post("/contributions/{record_id}/review")
 @limiter.limit("10/minute")
@@ -166,6 +111,7 @@ def review_contribution(request: Request, session: SessionDep, admin: AdminDep, 
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported contribution action")
   return finish_review(session, admin, record, target, payload.accept)
 
+
 @router.get("/flags/{target_type}")
 @limiter.limit("10/minute")
 def flags(request: Request, session: SessionDep, admin: AdminDep, target_type: Literal["stop", "route", "place"], flag_status: FlagStatus | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
@@ -175,6 +121,7 @@ def flags(request: Request, session: SessionDep, admin: AdminDep, target_type: L
   if flag_status is not None:
     query = query.where(model.status == flag_status)
   return session.exec(query.order_by(model.date_flagged, model.id).offset(offset).limit(limit)).all()
+
 
 @router.post("/flags/{target_type}/{flag_id}/resolve")
 @limiter.limit("10/minute")

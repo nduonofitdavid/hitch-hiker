@@ -10,6 +10,7 @@ from app.core.config import settings
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 def init(*, seed_transit: bool = False, download_data: bool = False, stop_file: str | None = None, route_file: str | None = None, country_name: str = 'Nigeria', city_name: str = 'Abuja') -> None:
   """Initialize the administrator and explicitly requested downloads or transit imports."""
   if download_data:
@@ -19,6 +20,7 @@ def init(*, seed_transit: bool = False, download_data: bool = False, stop_file: 
   if seed_transit:
     with Session(engine) as session:
       add_nodes(session, stop_file or settings.STOPS_PATH, route_file or settings.ROUTES_PATH, country_name=country_name, city_name=city_name)
+
 
 def main(argv: list[str] | None = None) -> None:
   """Parse initialization options and run the requested provisioning steps."""
@@ -35,6 +37,7 @@ def main(argv: list[str] | None = None) -> None:
   logger.info("Creating initial data")
   init(seed_transit=args.seed_transit, download_data=args.download_data, stop_file=args.stops, route_file=args.routes, country_name=args.country, city_name=args.city)
   logger.info("Initial data created")
+
 
 if __name__ == "__main__":
   main()

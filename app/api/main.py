@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from .router import trip, user, auth, ye, admin, places, contribute, moderation
+from .router import trip, user, auth, ye, admin, places, contribute, moderation, walking
 
 api_router = APIRouter()
 api_router.include_router(ye.router)
@@ -13,3 +13,4 @@ api_router.include_router(admin.router)
 api_router.include_router(places.router)
 api_router.include_router(contribute.router)
 api_router.include_router(moderation.router)
+api_router.include_router(walking.router)

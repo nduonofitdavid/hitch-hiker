@@ -3,9 +3,11 @@ import math
 from decimal import Decimal, ROUND_HALF_UP
 from app.core.config import settings
 
+
 def round_money(value: Decimal | float) -> float:
   """Round a fare to two decimal places using half-up rounding."""
   return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
 
 def price_estimator(distance: float) -> float:
   """Estimate NGN fare using started 100-metre bands and the minimum fare."""

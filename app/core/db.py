@@ -3,10 +3,12 @@
 from sqlmodel import Session, create_engine, select
 from app import crud
 from app.core.config import settings
-from app.models import City, Country, Route, Stops, TransportMode, UserCreate
+from app.models import City, Country, Route, Stops, TransportMode
+from app.schemas import UserCreate
 from app.seed import load_seed_data
 
 engine = create_engine(str(settings.DATABASE_URL), pool_pre_ping=True)
+
 
 def add_nodes(session: Session, stop_file: str, route_file: str, *, country_name: str = 'Nigeria', city_name: str = 'Abuja') -> None:
   """Atomically import validated transit data using a session with no active transaction.
@@ -70,6 +72,7 @@ def add_nodes(session: Session, stop_file: str, route_file: str, *, country_name
     if changed:
       from app.api.lib.sage_engine import bump_graph_revision
       bump_graph_revision(session)
+
 
 def init_db(session: Session) -> None:
   """Create the configured initial administrator if its account is absent."""

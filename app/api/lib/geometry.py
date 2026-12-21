@@ -5,6 +5,7 @@ import numpy as np
 
 EARTH_RADIUS_M = 6_371_000.0
 
+
 def _haversine_m(lat1, lon1, lat2, lon2, *, vectorized=False):
   """Apply one distance formula with scalar math or vectorized NumPy operations."""
   if vectorized:
@@ -17,9 +18,11 @@ def _haversine_m(lat1, lon1, lat2, lon2, *, vectorized=False):
   a = np.clip(a, 0.0, 1.0) if vectorized else min(1.0, max(0.0, a))
   return 2 * EARTH_RADIUS_M * atan2(sqrt(a), sqrt(1 - a))
 
+
 def haversine_m(lat1, lon1, lat2, lon2):
   """Return metres between WGS84 points, supporting broadcastable coordinate arrays."""
   return _haversine_m(lat1, lon1, lat2, lon2, vectorized=True)
+
 
 def haversine(first: tuple[float, float], second: tuple[float, float]) -> float:
   """Return the great-circle distance in metres between latitude/longitude pairs."""

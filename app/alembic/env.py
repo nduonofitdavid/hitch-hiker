@@ -20,7 +20,7 @@ if config.config_file_name is not None:
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
 from sqlmodel import SQLModel
-from core.config import settings
+import app.models  # Register tables even in a fresh autogenerate process.
 
 target_metadata = SQLModel.metadata
 
@@ -31,7 +31,11 @@ target_metadata = SQLModel.metadata
 
 def get_db_url() -> str:
   """Return an explicitly supplied database URL or the configured application URL."""
-  return config.attributes.get("database_url", str(settings.DATABASE_URL))
+  if "database_url" in config.attributes:
+    return config.attributes["database_url"]
+  from app.core.config import settings
+  return str(settings.DATABASE_URL)
+
 
 def run_migrations_offline() -> None:
   """Emit migration SQL for the configured URL without opening a database connection."""

@@ -7,12 +7,18 @@ from sqlmodel import select
 from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 from app.api.deps import SessionDep, AdminDep, Depends, get_current_superuser
-from app.models import Country, City, StopsIn, Stops, Records, AdminAction, Route, RouteIn, RouteOut, TransportMode, CityBase, TripStore, PlaceInAdmin, Place, PlaceType, LookupName, PlaceTypeIn
+from app.models import Country, City, Stops, Records, Route, TransportMode, TripStore, Place, PlaceType
+from app.schemas import StopsIn, StopsOut, AdminAction, RouteIn, RouteOut, CityBase, PlaceInAdmin, LookupName, PlaceTypeIn
 from app.api.validation import validate_geography, validate_place, validate_route, commit_changes, stage_audit, city_has_pending_edits
 from app.core.rlimiter import limiter
 from app.crud import retrieve_country
+from app.schemas import AdminTripSummary, AdminTripDetail
+from app.api.trip_history import summary_query, summary_rows, trip_detail
+from app.api.validation import require_reviewed_creation
+from app.services.walking import validate_stop_walking_links
 
-router = APIRouter(prefix='/admin', tags=['admin', 'admin_user'])
+router = APIRouter(prefix='/admin', tags=['admin'])
+
 
 def validate_name(session, model, name, record_id=None, country_id=None):
   """Trim a name and reject case-insensitive duplicates within its scope."""
@@ -29,7 +35,28 @@ def validate_name(session, model, name, record_id=None, country_id=None):
     raise HTTPException(status_code=409, detail="This name already exists")
   return name
 
+
 # stops
+@router.get("/stops/search", response_model=list[StopsOut])
+@limiter.limit("120/minute")
+def search_stops(request: Request, session: SessionDep, admin_user: AdminDep, name: str | None = Query(default=None, min_length=2, max_length=128), stop_id: uuid.UUID | None = None, is_active: bool | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=11, ge=1, le=20)):
+  """Search physical stops by literal partial name, or resolve a saved selection."""
+  term = name.strip() if name is not None else None
+  if term is not None and len(term) < 2:
+    raise HTTPException(status_code=422, detail="Enter at least two characters of the stop name")
+  if term is None and stop_id is None:
+    raise HTTPException(status_code=422, detail="Enter a stop name to search")
+
+  query = select(Stops)
+  if term is not None:
+    query = query.where(func.lower(Stops.name).contains(term.lower(), autoescape=True))
+  if stop_id is not None:
+    query = query.where(Stops.id == stop_id)
+  if is_active is not None:
+    query = query.where(Stops.is_active == is_active)
+  return session.exec(query.order_by(Stops.name, Stops.id).offset(offset).limit(limit)).all()
+
+
 @router.post("/stops/add", status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 def add_stop(request: Request, session: SessionDep, admin_user: AdminDep, payload: StopsIn):
@@ -43,6 +70,7 @@ def add_stop(request: Request, session: SessionDep, admin_user: AdminDep, payloa
   session.refresh(stop)
   return stop
 
+
 @router.put("/stops/update/{stop_id}", status_code=status.HTTP_200_OK)
 @limiter.limit("10/minute")
 def update_stop(request: Request, session: SessionDep, stop_id: uuid.UUID, payload: StopsIn, admin_user: AdminDep):
@@ -53,18 +81,21 @@ def update_stop(request: Request, session: SessionDep, stop_id: uuid.UUID, paylo
   if not stop:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The stop you tried updating does not exist!")
 
+  require_reviewed_creation(session, stop)
+  validate_stop_walking_links(session, stop, payload)
   stop.sqlmodel_update(payload.model_dump())
   stage_audit(session, admin_user, f"Edited stop {stop.id}")
   commit_changes(session, graph_changed=True)
   session.refresh(stop)
   return stop
 
+
 # routes
 @router.get("/routes", response_model=list[RouteOut], dependencies=[Depends(get_current_superuser)])
 @limiter.limit("10/minute")
 def get_routes(request: Request, session: SessionDep, route_id: uuid.UUID|None = None, start_id: uuid.UUID|None=None, end_id: uuid.UUID|None=None, transport_modes: list[uuid.UUID]|None=Query(default=None), offset: int=Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
   """List routes matching the supplied filters in a stable order."""
-  query = select(Route)
+  query = select(Route).options(selectinload(Route.transport_modes))
   if route_id:
     query = query.where(Route.id == route_id)
   if start_id:
@@ -76,6 +107,7 @@ def get_routes(request: Request, session: SessionDep, route_id: uuid.UUID|None =
   
   routes = session.exec(query.order_by(Route.id).offset(offset).limit(limit)).all()
   return routes
+
 
 @router.post("/routes/add", response_model=RouteOut, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
@@ -90,6 +122,7 @@ def add_route(request: Request, session: SessionDep, admin_user: AdminDep, paylo
   session.refresh(route)
   return route
 
+
 @router.put("/routes/update/{route_id}", response_model=RouteOut, status_code=status.HTTP_200_OK)
 @limiter.limit("10/minute")
 def update_route(request: Request, session: SessionDep, route_id: uuid.UUID, payload: RouteIn, admin_user: AdminDep):
@@ -101,6 +134,7 @@ def update_route(request: Request, session: SessionDep, route_id: uuid.UUID, pay
   if route is None:
     raise HTTPException(detail="The route provided does not exist!", status_code=status.HTTP_404_NOT_FOUND)
   
+  require_reviewed_creation(session, route)
   route.start = payload.start
   route.end = payload.end
   route.time = payload.time
@@ -114,12 +148,13 @@ def update_route(request: Request, session: SessionDep, route_id: uuid.UUID, pay
   session.refresh(route)
   return route
 
+
 # trip
-@router.get("/trips", dependencies=[Depends(get_current_superuser)], status_code=status.HTTP_200_OK)
+@router.get("/trips", response_model=list[AdminTripSummary], dependencies=[Depends(get_current_superuser)])
 @limiter.limit("10/minute")
 def get_trips_admin(request: Request, session: SessionDep, trip_id: uuid.UUID | None=None, user_id: uuid.UUID|None=None, price: float|None=Query(default=None, ge=0, allow_inf_nan=False), distance: float|None=Query(default=None, ge=0, allow_inf_nan=False), country: uuid.UUID | None=None, city: uuid.UUID | None=None, offset: int=Query(default=0, ge=0), limit: int=Query(default=100, ge=1, le=100)):
   """List saved trips matching the supplied administrative filters."""
-  query = select(TripStore)
+  query = summary_query(admin=True)
   if trip_id:
     query = query.where(TripStore.id == trip_id)
   if user_id:
@@ -133,8 +168,16 @@ def get_trips_admin(request: Request, session: SessionDep, trip_id: uuid.UUID | 
   if city:
     query = query.where(TripStore.city == city)
   
-  trips = session.exec(query.order_by(TripStore.carried_out_at.desc(), TripStore.id).offset(offset).limit(limit)).all()
-  return trips
+  query = query.order_by(TripStore.carried_out_at.desc(), TripStore.id).offset(offset).limit(limit)
+  return summary_rows(session, query)
+
+
+@router.get("/trips/{trip_id}", response_model=AdminTripDetail)
+@limiter.limit("10/minute")
+def get_trip_admin(request: Request, session: SessionDep, admin_user: AdminDep, trip_id: uuid.UUID):
+  """Return full itinerary data only through an authorized detail request."""
+  return trip_detail(session, trip_id)
+
 
 # records
 @router.get("/records", dependencies=[Depends(get_current_superuser)], status_code=status.HTTP_200_OK)
@@ -154,6 +197,7 @@ def get_records(request: Request, session: SessionDep, record_id: uuid.UUID | No
   records = session.exec(query.order_by(Records.performed_at.desc(), Records.id).offset(offset).limit(limit)).all()
   return records
 
+
 # country
 @router.post("/country/add/{name}", status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
@@ -167,6 +211,7 @@ def add_country(request: Request, session: SessionDep, admin_user: AdminDep, nam
   commit_changes(session, graph_changed=True)
   session.refresh(country)
   return country
+
 
 @router.put("/country/update/{country_id}", status_code=status.HTTP_200_OK)
 @limiter.limit("10/minute")
@@ -185,6 +230,7 @@ def update_country(request: Request, session: SessionDep, admin_user: AdminDep, 
   session.refresh(country)
   return country
 
+
 # city
 @router.post("/city/add/", status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
@@ -202,6 +248,7 @@ def add_city(request: Request, session: SessionDep, admin_user: AdminDep, payloa
   commit_changes(session)
   session.refresh(city)
   return city
+
 
 @router.put("/city/update/{city_id}")
 @limiter.limit("10/minute")
@@ -230,7 +277,8 @@ def edit_city(request: Request, session: SessionDep, admin_user: AdminDep, city_
   commit_changes(session, graph_changed=True)
   session.refresh(city)
   return city
-    
+
+
 # places api
 @router.post("/places/add", status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
@@ -246,6 +294,7 @@ def add_place(request: Request, session: SessionDep, admin_user: AdminDep, paylo
   session.refresh(place)
   return place
 
+
 @router.put("/stops/active/{stop_id}")
 @limiter.limit("10/minute")
 def set_stop_active(request: Request, session: SessionDep, admin_user: AdminDep, stop_id: uuid.UUID, is_active: bool):
@@ -253,12 +302,15 @@ def set_stop_active(request: Request, session: SessionDep, admin_user: AdminDep,
   stop = session.exec(select(Stops).where(Stops.id == stop_id).with_for_update()).first()
   if stop is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The stop was not found")
+  if is_active:
+    require_reviewed_creation(session, stop)
   stop.is_active = is_active
   stage_audit(session, admin_user, f"Set stop {stop.id} is_active to {is_active}")
 
   commit_changes(session, graph_changed=True)
   session.refresh(stop)
   return stop
+
 
 @router.put("/routes/active/{route_id}", response_model=RouteOut)
 @limiter.limit("10/minute")
@@ -277,6 +329,8 @@ def set_route_active(request: Request, session: SessionDep, admin_user: AdminDep
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The route was not found")
   if is_active and captured != (route.start, route.end, frozenset(mode.id for mode in route.transport_modes)):
     raise HTTPException(status_code=409, detail="The route changed while being enabled; retry the request")
+  if is_active:
+    require_reviewed_creation(session, route)
   route.is_active = is_active
 
   stage_audit(session, admin_user, f"Set route {route.id} is_active to {is_active}")
@@ -284,6 +338,7 @@ def set_route_active(request: Request, session: SessionDep, admin_user: AdminDep
   commit_changes(session, graph_changed=True)
   session.refresh(route)
   return route
+
 
 # transport modes
 @router.post("/transport-modes/add", status_code=status.HTTP_201_CREATED)
@@ -298,6 +353,7 @@ def add_transport_mode(request: Request, session: SessionDep, admin_user: AdminD
   commit_changes(session, graph_changed=True)
   session.refresh(mode)
   return mode
+
 
 @router.put("/transport-modes/update/{mode_id}")
 @limiter.limit("10/minute")
@@ -314,6 +370,7 @@ def update_transport_mode(request: Request, session: SessionDep, admin_user: Adm
   session.refresh(mode)
   return mode
 
+
 # place types
 @router.post("/place-types/add", status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
@@ -327,6 +384,7 @@ def add_place_type(request: Request, session: SessionDep, admin_user: AdminDep, 
   commit_changes(session)
   session.refresh(place_type)
   return place_type
+
 
 @router.put("/place-types/update/{place_type_id}")
 @limiter.limit("10/minute")
@@ -344,6 +402,7 @@ def update_place_type(request: Request, session: SessionDep, admin_user: AdminDe
   session.refresh(place_type)
   return place_type
 
+
 @router.put("/places/toggle-active/{place_id}", status_code=status.HTTP_200_OK)
 @limiter.limit("10/minute")
 def toggle_place_activeness(request: Request, session: SessionDep, admin_user: AdminDep, place_id: uuid.UUID):
@@ -352,13 +411,16 @@ def toggle_place_activeness(request: Request, session: SessionDep, admin_user: A
   if not place:
     raise HTTPException(detail="The place provided does not exist!", status_code=status.HTTP_404_NOT_FOUND)
   
-  place.is_active = not (place.is_active == True)
+  if not place.is_active:
+    require_reviewed_creation(session, place)
+  place.is_active = not place.is_active
   session.add(place)
   stage_audit(session, admin_user, f"Set place is_active to {place.is_active}")
 
   commit_changes(session)
   session.refresh(place)
   return place
+
 
 @router.put("/places/update/{place_id}", status_code=status.HTTP_200_OK)
 @limiter.limit("10/minute")
@@ -370,6 +432,7 @@ def update_place(request: Request, session: SessionDep, admin_user: AdminDep, pl
   if not place:
     raise HTTPException(detail="The place you tried updating was not found!", status_code=status.HTTP_404_NOT_FOUND)
   
+  require_reviewed_creation(session, place)
   place.sqlmodel_update(payload.model_dump())
   session.add(place)
   stage_audit(session, admin_user, f"Edited place {place.name}")

@@ -6,12 +6,14 @@ from sqlmodel import select
 from sqlalchemy import func
 
 from app.api.deps import SessionDep, get_current_user
-from app.models import Stops, City, Country, TransportMode, TransportModeOut, PlaceType
+from app.models import Stops, City, Country, TransportMode, PlaceType
+from app.schemas import StopsOut, TransportModeOut
 from app.core.rlimiter import limiter
 
 router = APIRouter(prefix='/ye', tags=["ye"])
 
-@router.get("/stops", dependencies=[Depends(get_current_user),])
+
+@router.get("/stops", response_model=list[StopsOut], dependencies=[Depends(get_current_user)])
 @limiter.limit("5/minute")
 def get_stops(request: Request, session: SessionDep, stop_id: uuid.UUID | None=None, country: uuid.UUID|None=None, city: uuid.UUID|None=None, offset: int=Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
   """List active stops matching the supplied location filters in name order."""
@@ -22,8 +24,10 @@ def get_stops(request: Request, session: SessionDep, stop_id: uuid.UUID | None=N
     query = query.where(Stops.country == country)
   if city:
     query = query.where(Stops.city == city)
+
   stops = session.exec(query.order_by(Stops.name, Stops.id).offset(offset).limit(limit)).all()
   return stops  
+
 
 @router.get("/city", dependencies=[Depends(get_current_user)])
 @limiter.limit("5/minute")
@@ -36,8 +40,10 @@ def get_city(request: Request, session: SessionDep, name: str|None=None,  city_i
     query = query.where(City.country == country_id)
   if name:
     query = query.where(func.lower(City.name) == name.strip().lower())
+
   results = session.exec(query.order_by(City.name, City.id).offset(offset).limit(limit)).all()
   return results
+
 
 @router.get("/country", dependencies=[Depends(get_current_user)])
 @limiter.limit("5/minute")
@@ -48,8 +54,10 @@ def get_country(request: Request, session: SessionDep, country_id: uuid.UUID | N
     query = query.where(Country.id == country_id)
   if name:
     query = query.where(func.lower(Country.name) == name.strip().lower())
+
   results = session.exec(query.order_by(Country.name, Country.id).offset(offset).limit(limit)).all()
   return results
+
 
 @router.get("/transport-modes", response_model=list[TransportModeOut], dependencies=[Depends(get_current_user)])
 @limiter.limit("5/minute")
@@ -59,6 +67,7 @@ def get_transport_modes(request: Request, session: SessionDep, name: str|None=No
   if name is not None:
     query = query.where(func.lower(TransportMode.name) == name.strip().lower())
   return session.exec(query.order_by(TransportMode.name, TransportMode.id).offset(offset).limit(limit)).all()
+
 
 @router.get("/place-types", dependencies=[Depends(get_current_user)])
 @limiter.limit("5/minute")

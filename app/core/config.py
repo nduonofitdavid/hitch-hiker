@@ -15,15 +15,12 @@ import httpx
 BASE_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = os.environ.get("HHIKER_ENV_FILE", str(BASE_DIR / '.env')) or None
 
+
 class Settings(BaseSettings):
-  model_config = SettingsConfigDict(
-    env_file = ENV_FILE,
-    env_ignore_empty=True,
-    extra="ignore"
-  )
+  model_config = SettingsConfigDict(env_file = ENV_FILE, env_ignore_empty=True, extra="ignore", hide_input_in_errors=True)
 
   API_V1_STR: str = "/api/v1"
-  SECRET_KEY: str 
+  SECRET_KEY: str = Field(min_length=32, repr=False)
   ACCESS_TOKEN_EXPIRES_MINUTES: int = Field(default=60 * 24 * 8, gt=0)
   FRONTEND_HOST: str = "http://localhost:5173"
   PROJECT_NAME: str
@@ -35,7 +32,7 @@ class Settings(BaseSettings):
   ROUTABLE: Annotated[set[str], NoDecode]
   ROAD_PENALTY: Annotated[dict[str, float], NoDecode]
   SUPABASE_URL: str | None = None
-  SUPABASE_SERVICE_ROLE_KEY: str | None = None
+  SUPABASE_SERVICE_ROLE_KEY: str | None = Field(default=None, repr=False)
   BUCKET_STR: str | None = None
   RATE_LIMIT_STORAGE_URI: str = "memory://"
   ROUTING_STARTUP_ENABLED: bool = True
@@ -137,7 +134,7 @@ class Settings(BaseSettings):
   SMTP_PORT: int = 587
   SMTP_HOST: str | None = None
   SMTP_USER: str | None = None
-  SMTP_PASSWORD: str | None = None
+  SMTP_PASSWORD: str | None = Field(default=None, repr=False)
   EMAILS_FROM_EMAIL: EmailStr | None = None
   EMAILS_FROM_NAME: str | None = None
 
@@ -155,9 +152,10 @@ class Settings(BaseSettings):
   def emails_enabled(self) -> bool:
     """Report whether an SMTP host and sender email are configured."""
     return bool(self.SMTP_HOST and self.EMAILS_FROM_EMAIL)
-  
+
   EMAIL_TEST_USER: EmailStr = "test@example.com"
   FIRST_SUPERUSER: EmailStr
-  FIRST_SUPERUSER_PASSWORD: str
+  FIRST_SUPERUSER_PASSWORD: str = Field(min_length=8, max_length=128, repr=False)
+
 
 settings = Settings() # type: ignore

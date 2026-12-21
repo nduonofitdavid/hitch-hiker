@@ -1,7 +1,5 @@
 """Plan road and transit trips, save itinerary snapshots, and record completed journeys."""
 
-from decimal import Decimal
-import math
 import uuid
 
 from fastapi import APIRouter, HTTPException, status, Request
@@ -9,69 +7,27 @@ from sqlmodel import select
 from sqlalchemy import update
 
 from app.api.deps import SessionDep, CurrentUser
-from app.models import TripIn, OptimizerWeight, TripOut, TripStore, TripStatus, UserStats, RouteBlock, RouteTripOut, StopTripOut, get_datetime_utc
+from app.models import TripStore, UserStats
+from app.schemas import TripIn, OptimizerWeight, TripOut, TripStatus, RouteBlock, RouteTripOut, StopTripOut, get_datetime_utc
 from app.api.lib.sage_engine import loader, RoutingSnapshot
 from app.api.lib.geometry import haversine
-from app.api.lib.sage_lib import price_estimator, round_money
+from app.api.lib.sage_lib import price_estimator
 from app.api.lib.osm_engine import route_coordinates, OutsideCoverage, RoutingUnavailable
 from app.core.config import settings
 from app.core.rlimiter import limiter
 
+from app.services.transit_planning import select_transit_plan
+from app.services.itineraries import _stop_out, _transit_blocks, _trip_totals, _save_trip
+
 router = APIRouter(prefix="/trip", tags=["trip"])
 
-def _stop_out(stop):
-  """Serialize a stop's name and coordinates for a trip segment."""
-  return StopTripOut(name=stop.name, latitude=stop.latitude, longitude=stop.longitude)
 
-def _transit_blocks(snapshot: RoutingSnapshot, routes) -> list[RouteBlock]:
-  """Build ordered transit segments retaining selected service IDs and geometry."""
-  blocks = []
-  for route in routes:
-    geometry = loader.get_route_geometry(route, snapshot)
-    blocks.append(RouteBlock(
-      route_position=len(blocks) + 1,
-      start_node=_stop_out(snapshot.stops[route.start]),
-      stop_node=_stop_out(snapshot.stops[route.end]),
-      route=RouteTripOut(time=route.time, price=route.price, transport_modes=list(route.transport_modes)),
-      route_id=route.id,
-      route_geometry=list(geometry.coordinates),
-      distance=geometry.distance,
-      geometry_source=geometry.source,
-    ))
-  return blocks
-
-def _trip_totals(blocks) -> tuple[Decimal, float, float]:
-  """Sum exact fares, travel minutes, and physical metres for itinerary segments."""
-  total_price = sum((Decimal(str(block.route.price)) for block in blocks if block.route), Decimal("0"))
-  total_time = sum(block.route.time for block in blocks if block.route)
-  total_distance = sum(block.distance or 0.0 for block in blocks)
-  return total_price, total_time, total_distance
-
-def _save_trip(session, user, blocks, start, stop, *, location=None, optimize_by=None):
-  """Persist itinerary segments and validated totals and return the saved trip response."""
-  total_price, total_time, total_distance = _trip_totals(blocks)
-  if (
-    not total_price.is_finite() or not 0 <= total_price < Decimal("1e12")
-    or any(not math.isfinite(value) or not 0 <= value < 1e308 for value in (total_time, total_distance))
-  ):
-    raise HTTPException(status_code=422, detail="The combined fare, duration, or distance exceeds the supported trip range")
-  blocks = [block.model_copy(update={"route_position": position}) for position, block in enumerate(blocks, start=1)]
-  trip = TripStore(
-    user_id=user.id,
-    distance=total_distance,
-    price=round_money(total_price),
-    time=total_time,
-    start_latitude=start[0], start_longitude=start[1],
-    stop_latitude=stop[0], stop_longitude=stop[1],
-    city=location.city if location else None,
-    country=location.country if location else None,
-    itinerary=[block.model_dump(mode="json") for block in blocks],
-    optimize_by=optimize_by,
-    distance_estimated=any("estimate" in block.geometry_source or "approximation" in block.geometry_source for block in blocks),
-  )
-  session.add(trip)
-  session.commit()
-  return TripOut(route_count=len(blocks), route_blocks=blocks, trip_id=trip.id)
+def _current_snapshot(session):
+  """Classify refresh failures consistently across trip entry points."""
+  try:
+    return loader.ensure_current(session)
+  except RoutingUnavailable as exc:
+    raise HTTPException(status_code=503, detail="Transit data is temporarily unavailable") from exc
 
 
 def _road_journey(start, stop, mode="car"):
@@ -91,14 +47,16 @@ def _road_journey(start, stop, mode="car"):
 @limiter.limit("5/minute")
 def get_directions(request: Request, session: SessionDep, user: CurrentUser, start_id: uuid.UUID, end_id: uuid.UUID, optimize_by: OptimizerWeight=OptimizerWeight.PRICE):
   """Find a connection through active transport stops and recorded services."""
-  snapshot = loader.ensure_current(session)
+  snapshot = _current_snapshot(session)
   start_stop, end_stop = snapshot.stops.get(start_id), snapshot.stops.get(end_id)
   if start_stop is None or end_stop is None:
     raise HTTPException(detail="The start or end stop is not active or does not exist", status_code=status.HTTP_400_BAD_REQUEST)
+
   routes = snapshot.graph.shortest_routes(start_id, end_id, optimize_by)
   if routes is None:
     raise HTTPException(detail="No transport connection was found", status_code=status.HTTP_404_NOT_FOUND)
   return _save_trip(session, user, _transit_blocks(snapshot, routes), start_stop.get_coords(), end_stop.get_coords(), location=start_stop, optimize_by=optimize_by)
+
 
 @router.post('/default', response_model=TripOut, status_code=status.HTTP_200_OK)
 @limiter.limit("5/minute")
@@ -115,22 +73,20 @@ def get_direction_default(request: Request, session: SessionDep, payload: TripIn
       route_geometry=list(journey.coordinates), distance=journey.distance,
       geometry_source="road_approximation" if journey.connector_distance > 0.01 or journey.estimated else "road",
     ))
-  snapshot = loader.ensure_current(session)
+
+  snapshot = _current_snapshot(session)
   nearest = min(snapshot.stops.values(), key=lambda node: haversine(start, node.get_coords()), default=None)
   location = nearest if nearest and haversine(start, nearest.get_coords()) <= settings.MAX_SNAP_DISTANCE_M else None
   return _save_trip(session, user, blocks, start, stop, location=location)
 
 
 def _candidate_stops(snapshot, coord):
-  """Select nearby stops and their covered opposite boarding points."""
-  candidates = sorted(snapshot.stops.values(), key=lambda node: haversine(coord, node.get_coords()))
-  selected = {node.id: node for node in candidates[:3] if haversine(coord, node.get_coords()) <= settings.MAX_SNAP_DISTANCE_M}
-  # Opposite stops represent distinct boarding points and retain their direction.
-  for node in tuple(selected.values()):
-    opposite = snapshot.stops.get(node.opposite)
-    if opposite and haversine(coord, opposite.get_coords()) <= settings.MAX_SNAP_DISTANCE_M:
-      selected[opposite.id] = opposite
-  return tuple(selected.values())
+  """Discover nearby platforms; an exact physical stop must not become its opposite."""
+  candidates = sorted(snapshot.stops.values(), key=lambda node: (haversine(coord, node.get_coords()), str(node.id)))
+  exact = [node for node in candidates if haversine(coord, node.get_coords()) < 0.01]
+  if exact:
+    return tuple(exact)
+  return tuple(node for node in candidates if haversine(coord, node.get_coords()) <= settings.MAX_SNAP_DISTANCE_M)
 
 
 def _walking_block(start, stop, *, start_node=None, stop_node=None):
@@ -138,8 +94,12 @@ def _walking_block(start, stop, *, start_node=None, stop_node=None):
   if haversine(start, stop) < 0.01:
     return None
   journey = _road_journey(start, stop, mode="walk")
+  if journey.connector_distance > 0.01:
+    raise HTTPException(status_code=422, detail="No verified pedestrian attachment; choose a known stop")
+
   return RouteBlock(
     route_position=1,
+    leg_type="access_walk" if stop_node else "egress_walk",
     start_node=_stop_out(start_node) if start_node else None,
     stop_node=_stop_out(stop_node) if stop_node else None,
     route=RouteTripOut(time=journey.time, price=0.0, transport_modes=["Walk"]),
@@ -166,7 +126,7 @@ def _walking_connectors(coord, candidates, *, to_stops):
 @limiter.limit("5/minute")
 def get_direction_transit(request: Request, session: SessionDep, payload: TripIn, user: CurrentUser, optimize_by: OptimizerWeight=OptimizerWeight.PRICE):
   """Connect coordinates to nearby boarding stops with walking segments."""
-  snapshot = loader.ensure_current(session)
+  snapshot = _current_snapshot(session)
   start, stop = (payload.start_latitude, payload.start_longitude), (payload.stop_latitude, payload.stop_longitude)
   if not snapshot.stops:
     raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No active transport stops are available")
@@ -175,32 +135,13 @@ def get_direction_transit(request: Request, session: SessionDep, payload: TripIn
     raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="A location is outside transport stop coverage")
   if start == stop:
     return _save_trip(session, user, [], start, stop, location=starts[0], optimize_by=optimize_by)
+
   first_connectors = _walking_connectors(start, starts, to_stops=True)
   last_connectors = _walking_connectors(stop, stops, to_stops=False)
-  best = None
-  connector_error = None
-  for start_stop in starts:
-    for end_stop in stops:
-      if start_stop.id == end_stop.id:
-        continue
-      routes = snapshot.graph.shortest_routes(start_stop.id, end_stop.id, optimize_by)
-      if routes is None:
-        continue
-      first, last = first_connectors[start_stop.id], last_connectors[end_stop.id]
-      error = first if isinstance(first, HTTPException) else last
-      if isinstance(error, HTTPException):
-        connector_error = error
-        continue
-      blocks = ([first] if first else []) + _transit_blocks(snapshot, routes) + ([last] if last else [])
-      price, duration, distance = _trip_totals(blocks)
-      score = (price, duration, distance) if optimize_by == OptimizerWeight.PRICE else (duration, price, distance)
-      if best is None or score < best[0]:
-        best = (score, blocks, start_stop)
-  if best is None:
-    if connector_error:
-      raise connector_error
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No transport connection was found between nearby stops")
-  return _save_trip(session, user, best[1], start, stop, location=best[2], optimize_by=optimize_by)
+  plan = select_transit_plan(snapshot, starts, stops, first_connectors, last_connectors, optimize_by)
+  blocks = ([plan.first] if plan.first else []) + _transit_blocks(snapshot, plan.edges)
+  blocks += [plan.last] if plan.last else []
+  return _save_trip(session, user, blocks, start, stop, location=plan.start_stop, optimize_by=optimize_by)
 
 
 @router.post('/complete/{trip_id}', status_code=status.HTTP_200_OK)

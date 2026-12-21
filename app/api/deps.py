@@ -17,13 +17,16 @@ from app.models import User
 
 reuasable_oauth2 = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/login/access-token")
 
+
 def get_db() -> Generator[Session]:
   """Provide a database session scoped to the current request."""
   with Session(engine) as session:
     yield session
 
+
 SessionDep = Annotated[Session, Depends(get_db)]
 TokenDep = Annotated[str, Depends(reuasable_oauth2)]
+
 
 def get_current_user(session: SessionDep, token: TokenDep):
   """Authenticate an active account using an unrevoked access token."""
@@ -39,12 +42,15 @@ def get_current_user(session: SessionDep, token: TokenDep):
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive user")
   return user
 
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
 
 def get_current_superuser(current_user: CurrentUser) -> User:
   """Require the authenticated account to have administrator privileges."""
   if not current_user.is_superuser:
     raise HTTPException(status_code=403, detail="The user doesn't have enough priviledge")
   return current_user
+
 
 AdminDep = Annotated[User, Depends(get_current_superuser)]

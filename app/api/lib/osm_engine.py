@@ -13,14 +13,18 @@ from scipy.spatial import cKDTree
 from app.api.lib.geometry import haversine
 from app.api.lib.osm_lib import populate_edge_length, routing_sanity_checks, validate_routing_graph, shortest_path, get_coords_osm
 
+
 class RoutingUnavailable(ValueError):
   pass
+
 
 class OutsideCoverage(ValueError):
   pass
 
+
 class DirectedGraphBuilder(osmium.SimpleHandler):
   """Parse routable ways, access rules and node-based turn restrictions."""
+
   def __init__(self, routable: set, road_penalty: dict[str, float], mode: str="car") -> None:
     """Initialize graph construction with road types, penalties, and travel mode."""
     super().__init__()
@@ -137,16 +141,19 @@ class DirectedGraphBuilder(osmium.SimpleHandler):
     self.graph.graph["turn_restrictions"] = restrictions
     return self.graph
 
+
 def _unit_vector(lat: float, lon: float):
   """Convert latitude/longitude degrees to a unit-sphere Cartesian vector."""
   phi, lam = math.radians(lat), math.radians(lon)
   return math.cos(phi) * math.cos(lam), math.cos(phi) * math.sin(lam), math.sin(phi)
+
 
 def validate_coordinates(coord: tuple[float, float]) -> None:
   """Reject nonfinite coordinates or values outside geographic bounds."""
   lat, lon = coord
   if not math.isfinite(lat) or not math.isfinite(lon) or not -90 <= lat <= 90 or not -180 <= lon <= 180:
     raise OutsideCoverage("Coordinates must be finite latitude/longitude values within geographic bounds")
+
 
 @dataclass(frozen=True)
 class RoadJourney:
@@ -155,6 +162,7 @@ class RoadJourney:
   time: float
   connector_distance: float
   estimated: bool = False
+
 
 class RoadGraph:
   def __init__(self, graph: nx.DiGraph, max_snap_distance_m: float=1000, mode: str="car"):
@@ -207,8 +215,10 @@ class RoadGraph:
     estimated = bool(self.graph.graph.get("unsupported_turn_restrictions") or self.graph.graph.get("parallel_way_approximation"))
     return RoadJourney(tuple(coords), distance + connector_distance, travel_time, connector_distance, estimated)
 
+
 _road_graphs: dict[str, RoadGraph] = {}
 _road_lock = RLock()
+
 
 def initialize_road_graph(path: str | None=None, mode: str="car", *, routable=None, road_penalty=None, max_snap_distance_m=None) -> RoadGraph:
   """Load, validate, and publish the road graph for a travel mode."""
@@ -230,6 +240,7 @@ def initialize_road_graph(path: str | None=None, mode: str="car", *, routable=No
     _road_graphs[mode] = road
     return road
 
+
 def get_road_graph(mode: str="car") -> RoadGraph:
   """Return an initialized mode graph or report routing unavailability."""
   with _road_lock:
@@ -238,14 +249,17 @@ def get_road_graph(mode: str="car") -> RoadGraph:
       raise RoutingUnavailable("Road routing has not been initialized")
     return road
 
+
 def reset_road_graph() -> None:
   """Clear all process-local road graphs under the registry lock."""
   with _road_lock:
     _road_graphs.clear()
 
+
 def route_coordinates(start_coord: tuple[float, float], stop_coord: tuple[float, float], mode: str="car") -> RoadJourney | None:
   """Plan a coordinate journey using the initialized graph for a travel mode."""
   return get_road_graph(mode).traverse(start_coord, stop_coord)
+
 
 if __name__ == "__main__":
   print(validate_routing_graph(initialize_road_graph().graph))

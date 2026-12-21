@@ -9,6 +9,7 @@ import math
 
 from app.api.lib.geometry import haversine_m
 
+
 def populate_edge_length(G: nx.DiGraph) -> None:
   """Assign physical edge lengths in metres using vectorized great-circle distances."""
   if not G.number_of_edges():
@@ -20,6 +21,7 @@ def populate_edge_length(G: nx.DiGraph) -> None:
 
   for (u, v), length in zip(G.edges(), lengths):
     G[u][v]["length_m"] = float(length)
+
 
 def validate_routing_graph(G: nx.DiGraph) -> dict:
   """Report directed connectivity as well as physical edge integrity."""
@@ -48,6 +50,7 @@ def validate_routing_graph(G: nx.DiGraph) -> dict:
 
   return metrics
 
+
 def routing_sanity_checks(G: nx.DiGraph) -> None:
   """Reject invalid road graph types, coordinates, edge costs, and self-loops."""
   if not isinstance(G, nx.DiGraph):
@@ -68,6 +71,7 @@ def routing_sanity_checks(G: nx.DiGraph) -> None:
   if loops:
     raise ValueError(f"{len(loops)} road self-loops found")
   validate_routing_graph(G)
+
 
 def shortest_path(G: nx.DiGraph, start_node: int, stop_node: int, key: str="length_m"):
   """Minimize weighted road cost with incoming-way turn state and return physical metres."""
@@ -130,6 +134,7 @@ def shortest_path(G: nx.DiGraph, start_node: int, stop_node: int, key: str="leng
 
   distance = sum(G[u][v]["length_m"] for u, v in zip(path, path[1:]))
   return path, float(distance)
+
 
 def get_coords_osm(G: nx.DiGraph, path: list[int]) -> list[tuple[float, float]]:
   """Return latitude/longitude pairs for road nodes in path order."""

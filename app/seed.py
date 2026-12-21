@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass
 from decimal import Decimal
 
+
 @dataclass(frozen=True)
 class SeedStop:
   id: int
@@ -12,12 +13,14 @@ class SeedStop:
   latitude: float
   longitude: float
 
+
 @dataclass(frozen=True)
 class SeedRoute:
   start: int
   end: int
   price: float
   time: float
+
 
 def _seed_number(value: object, field: str, minimum: float, maximum: float) -> float:
   """Validate a finite seed number against inclusive bounds, rejecting booleans."""
@@ -27,6 +30,7 @@ def _seed_number(value: object, field: str, minimum: float, maximum: float) -> f
   if not math.isfinite(number) or not minimum <= number <= maximum:
     raise ValueError(f'{field} must be finite and between {minimum} and {maximum}')
   return number
+
 
 def load_seed_data(stop_file: str, route_file: str) -> tuple[list[SeedStop], list[SeedRoute]]:
   """Validate both JSON files and expand compatible bidirectional routes once."""

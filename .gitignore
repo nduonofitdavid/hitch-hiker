@@ -4,9 +4,11 @@ __pycache__/
 hhiker.bin
 other/
 
-# skip tests for now
 .pytest_cache/
 .coverage
-tests/
+.env.*
+!.env.example
+
+# skip tests for now
+tests
 pytest.ini
-.github
