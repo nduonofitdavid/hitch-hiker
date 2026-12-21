@@ -8,7 +8,3 @@ other/
 .coverage
 .env.*
 !.env.example
-
-# skip tests for now
-tests
-pytest.ini
