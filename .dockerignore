@@ -1,0 +1,71 @@
+# Secrets and local environment files
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Version control and Vercel local metadata
+.git
+.git/**
+.vercel
+.vercel/**
+
+# Python virtual environments and caches
+.venv
+venv
+env
+ENV
+**/.venv
+**/venv
+**/ENV
+__pycache__
+**/__pycache__
+*.py[cod]
+*$py.class
+.pytest_cache
+**/.pytest_cache
+.mypy_cache
+**/.mypy_cache
+.ruff_cache
+**/.ruff_cache
+.coverage
+.coverage.*
+htmlcov
+.tox
+.nox
+
+# Jupyter and editor/OS metadata
+.ipynb_checkpoints
+**/.ipynb_checkpoints
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Tests and local development artifacts
+.pytype
+.Python
+*.log
+logs
+**/logs
+
+# OSM extracts and generated routing artifacts should be downloaded/generated
+# at runtime, not baked into the container image.
+*.pbf
+*.osm
+*.osm.pbf
+*.osm.bz2
+*.osm.gz
+
+# Local databases and temporary files
+*.sqlite
+*.sqlite3
+*.db
+*.tmp
+*.lock
+
+# Node dependencies/build output, if present in a mixed repository
+node_modules
+**/node_modules
