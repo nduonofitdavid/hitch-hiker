@@ -27,11 +27,14 @@ def test_seed_is_repeatable_and_only_revises_changed_graph(session, tmp_path):
   """Verify repeated imports reuse records without advancing the graph revision."""
   stops, routes = seed_files(tmp_path, price=0)
   add_nodes(session, stops, routes)
+  
   assert len(session.exec(select(Stops)).all()) == 2
   assert len(session.exec(select(Route)).all()) == 2
   assert session.get(GraphRevision, 1).version == 1
+  
   session.rollback()
   add_nodes(session, stops, routes)
+  
   assert len(session.exec(select(Country)).all()) == 1
   assert len(session.exec(select(City)).all()) == 1
   assert len(session.exec(select(TransportMode)).all()) == 1
@@ -42,24 +45,32 @@ def test_seed_is_repeatable_and_only_revises_changed_graph(session, tmp_path):
 def test_seed_conflict_rolls_back_every_record_and_can_be_retried(session, tmp_path):
   """Verify a conflicting import rolls back and succeeds after the conflict is fixed."""
   country = Country(name='Nigeria')
+  
   session.add(country)
   session.flush()
+  
   city = City(name='Abuja', country=country.id)
+  
   session.add(city)
   session.flush()
   session.add(Stops(name='Different stop name', latitude=9.1, longitude=7.1, city=city.id, country=country.id))
   session.commit()
+  
   stops, routes = seed_files(tmp_path)
   with pytest.raises(ValueError, match='Name conflicts'):
     add_nodes(session, stops, routes)
+  
   assert len(session.exec(select(Stops)).all()) == 1
   assert not session.exec(select(TransportMode)).all()
   assert not session.exec(select(Route)).all()
   assert session.get(GraphRevision, 1) is None
+  
   stored = session.exec(select(Stops)).one()
   stored.name = 'Second stop'
+  
   session.add(stored)
   session.commit()
+  
   add_nodes(session, stops, routes)
   assert len(session.exec(select(Stops)).all()) == 2
   assert len(session.exec(select(Route)).all()) == 2
@@ -79,6 +90,7 @@ def test_invalid_endpoint_does_not_create_partial_data(session, tmp_path):
   stops, routes = seed_files(tmp_path)
   data = json.loads(open(routes).read())
   data[0]['end'] = 99
+  
   with open(routes, 'w') as stream:
     json.dump(data, stream)
   with pytest.raises(ValueError, match='endpoint'):
@@ -89,11 +101,13 @@ def test_invalid_endpoint_does_not_create_partial_data(session, tmp_path):
 def test_duplicate_stop_names_at_distinct_locations_are_repeatable(session, tmp_path):
   """Verify distinct stop locations can share names across repeated imports."""
   stops, routes = seed_files(tmp_path)
+  
   with open(stops) as stream:
     data = json.load(stream)
   data[1]['name'] = data[0]['name']
   with open(stops, 'w') as stream:
     json.dump(data, stream)
+  
   add_nodes(session, stops, routes)
   add_nodes(session, stops, routes)
   assert len(session.exec(select(Stops)).all()) == 2
@@ -104,6 +118,7 @@ def test_duplicate_stop_names_at_distinct_locations_are_repeatable(session, tmp_
 def test_invalid_seed_duration_does_not_create_partial_data(session, tmp_path, duration):
   """Verify invalid durations are rejected before any seed records are created."""
   stops, routes = seed_files(tmp_path)
+  
   with open(routes) as stream:
     data = json.load(stream)
   data[0]['time'] = duration
@@ -111,6 +126,7 @@ def test_invalid_seed_duration_does_not_create_partial_data(session, tmp_path, d
     json.dump(data, stream)
   with pytest.raises(ValueError):
     add_nodes(session, stops, routes)
+  
   assert not session.exec(select(Country)).all()
 
 
@@ -130,6 +146,7 @@ def test_seed_parser_keeps_strict_types_and_rejects_coercion(session, tmp_path, 
   """Verify seed parsing rejects booleans and strings where numeric types are required."""
   stops, routes = seed_files(tmp_path)
   path = stops if filename == 'stops' else routes
+  
   with open(path) as stream:
     data = json.load(stream)
   data[0][field] = value
@@ -147,11 +164,14 @@ def test_seed_reuses_parallel_car_route_and_ignores_other_modes(session, tmp_pat
   forward = session.exec(select(Route)).first()
   bus = TransportMode(name='Bus')
   parallel = Route(start=forward.start, end=forward.end, price=50, time=5, transport_modes=[bus])
+  
   session.add(parallel)
   session.commit()
+  
   add_nodes(session, stops, routes)
   assert len(session.exec(select(Route)).all()) == 3
   session.rollback()
+  
   with open(routes) as stream:
     data = json.load(stream)
   data[0]['price'] = 50
@@ -166,15 +186,18 @@ def test_seed_reuses_parallel_car_route_and_ignores_other_modes(session, tmp_pat
 def test_seed_deduplicates_matching_directed_routes_and_rejects_conflicts(session, tmp_path):
   """Verify repeated directed entries collapse only when their fare and duration agree."""
   stops, routes = seed_files(tmp_path)
+  
   with open(routes) as stream:
     data = json.load(stream)
   data.append({'start': 2, 'end': 1, 'price': 100, 'time': 10, 'bi_directional': False})
   with open(routes, 'w') as stream:
     json.dump(data, stream)
+  
   add_nodes(session, stops, routes)
   assert len(session.exec(select(Route)).all()) == 2
   session.rollback()
   data[1]['price'] = 101
+  
   with open(routes, 'w') as stream:
     json.dump(data, stream)
   with pytest.raises(ValueError, match='Conflicting fares or times'):
@@ -188,11 +211,13 @@ def test_seed_rejects_duplicate_stop_identity_before_writing(session, tmp_path, 
   stops, routes = seed_files(tmp_path)
   with open(stops) as stream:
     data = json.load(stream)
+  
   if duplicate == 'id':
     data[1]['id'] = data[0]['id']
   else:
     for field in ('latitude', 'longitude'):
       data[1][field] = data[0][field]
+  
   with open(stops, 'w') as stream:
     json.dump(data, stream)
   with pytest.raises(ValueError):

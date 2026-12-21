@@ -28,25 +28,26 @@ def online_postgres():
   if binary is None:
     candidates = sorted(Path('/usr/lib/postgresql').glob('*/bin/postgres'))
     binary = str(candidates[-1]) if candidates else None
+  
   if binary is None or os.geteuid() == 0:
     pytest.skip('PostgreSQL binaries and a non-root user are required')
+  
   pg_bin = Path(binary).parent
   with TemporaryDirectory(prefix='hhiker-auth-') as folder:
     root = Path(folder)
     cluster, log = root / 'data', root / 'postgres.log'
-    subprocess.run([str(pg_bin / 'initdb'), '-D', str(cluster), '-A', 'trust', '--no-locale', '--encoding=UTF8'],
-      check=True, capture_output=True, text=True)
-    result = subprocess.run([str(pg_bin / 'pg_ctl'), '-D', str(cluster), '-l', str(log),
-      '-o', f"-F -h '' -k {root} -p 55497", '-w', 'start'], capture_output=True, text=True)
+    subprocess.run([str(pg_bin / 'initdb'), '-D', str(cluster), '-A', 'trust', '--no-locale', '--encoding=UTF8'], check=True, capture_output=True, text=True)
+    result = subprocess.run([str(pg_bin / 'pg_ctl'), '-D', str(cluster), '-l', str(log), '-o', f"-F -h '' -k {root} -p 55497", '-w', 'start'], capture_output=True, text=True)
+  
     assert result.returncode == 0, log.read_text()
     engine = create_engine(f'postgresql+psycopg:///postgres?host={root}&port=55497')
+  
     try:
       User.__table__.create(engine)
       yield engine
     finally:
       engine.dispose()
-      subprocess.run([str(pg_bin / 'pg_ctl'), '-D', str(cluster), '-m', 'fast', '-w', 'stop'],
-        check=True, capture_output=True, text=True)
+      subprocess.run([str(pg_bin / 'pg_ctl'), '-D', str(cluster), '-m', 'fast', '-w', 'stop'], check=True, capture_output=True, text=True)
 
 
 def test_reset_waits_for_login_upgrade_and_revokes_its_token(online_postgres, monkeypatch):
@@ -57,6 +58,7 @@ def test_reset_waits_for_login_upgrade_and_revokes_its_token(online_postgres, mo
     session.add(user)
     session.commit()
     user_id = user.id
+  
   upgrading, release, resetting = Event(), Event(), Event()
   original_verify = crud.verify_password
 
@@ -93,6 +95,7 @@ def test_reset_waits_for_login_upgrade_and_revokes_its_token(online_postgres, mo
       assert upgrading.wait(10)
       changed = pool.submit(reset)
       assert resetting.wait(10)
+      
       blocked = False
       deadline = time.monotonic() + 5
       with engine.connect() as connection:
@@ -102,11 +105,14 @@ def test_reset_waits_for_login_upgrade_and_revokes_its_token(online_postgres, mo
             blocked = True
             break
           time.sleep(.02)
+      
       assert blocked, 'Reset did not wait for the login row lock'
     finally:
       release.set()
+    
     token = logged_in.result(10)
     assert changed.result(10)
+  
   claims = security.decode_token(token, purpose='access')
   with Session(engine) as session:
     current = session.get(User, user_id)
@@ -122,9 +128,11 @@ def test_migrated_postgres_matches_registered_metadata(online_postgres):
   from alembic.autogenerate import compare_metadata
   from alembic.migration import MigrationContext
   from sqlmodel import SQLModel
+  
   engine = online_postgres
   User.__table__.drop(engine)
   config = Config(str(Path(__file__).resolve().parents[1] / 'app/alembic.ini'))
+  
   with engine.begin() as connection:
     config.attributes['connection'] = connection
     command.upgrade(config, 'head')

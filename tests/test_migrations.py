@@ -19,7 +19,7 @@ from sqlmodel import SQLModel
 def migration_sql(target='head', *, start=None, downgrade=False):
   """Generate offline SQL for an upgrade or downgrade between Alembic revisions."""
   output = StringIO()
-  config = Config(str(Path(__file__).resolve().parents[1] / 'app/alembic.ini'), output_buffer=output)
+  config = Config(str(Path(__file__).resolve().parents[1] / 'alembic.ini'), output_buffer=output)
   revision = f'{start}:{target}' if start else target
   (command.downgrade if downgrade else command.upgrade)(config, revision, sql=True)
   return output.getvalue()

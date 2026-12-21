@@ -72,6 +72,7 @@ def test_route_update_rejects_inactive_or_missing_endpoints(client, session, cat
   for end_id in (catalogue["inactive"].id, uuid4()):
     response = client.put(f'/admin/routes/update/{created["id"]}', json=route_payload(catalogue, end=str(end_id)))
     assert response.status_code == 400
+  
   stored = session.get(Route, UUID(created["id"]))
   assert stored.end == catalogue["end"].id
   assert session.get(GraphRevision, 1).version == 1
@@ -120,8 +121,7 @@ def test_invalid_route_values_rejected(client, catalogue, changes):
 
 def test_stop_geography_must_match_and_conflicts_rollback(client, session, catalogue):
   """Verify stop geography validation and rollback of conflicting catalogue writes."""
-  payload = {"name": "New stop", "latitude": 9.1, "longitude": 7.1,
-    "city": str(catalogue["city"].id), "country": str(catalogue["other_country"].id)}
+  payload = {"name": "New stop", "latitude": 9.1, "longitude": 7.1, "city": str(catalogue["city"].id), "country": str(catalogue["other_country"].id)}
   assert client.post("/admin/stops/add", json=payload).status_code == 400
   payload["country"] = str(catalogue["country"].id)
   assert client.post("/admin/stops/add", json=payload).status_code == 201
@@ -143,6 +143,7 @@ def test_place_type_is_optional_and_creator_is_preserved(client, session, catalo
   payload = {"name": "Museum", "latitude": 9.3, "longitude": 7.3,
     "city": str(catalogue["city"].id), "country": str(catalogue["country"].id),
     "description": "A useful place description with enough detail for a visitor.", "is_active": True}
+  
   response = client.post("/admin/places/add", json=payload)
   assert response.status_code == 201, response.text
   place = session.get(Place, UUID(response.json()["id"]))
@@ -170,6 +171,7 @@ def test_admin_trip_filters_accept_zero(client, session, catalogue):
   session.add_all([zero, paid])
   session.commit()
   response = client.get("/admin/trips", params={"price": 0, "distance": 0})
+  
   assert response.status_code == 200
   assert [trip["id"] for trip in response.json()] == [str(zero.id)]
 
@@ -200,12 +202,15 @@ def test_stop_update_changes_only_input_fields_and_keeps_audit(client, session, 
   stop.is_active = False
   stop.opposite = catalogue["end"].id
   stop.contributed_by = catalogue["user"].id
+  
   session.add(stop)
   session.commit()
+  
   response = client.put(f"/admin/stops/update/{stop.id}", json={
     "name": "Renamed central", "latitude": 9.1, "longitude": 7.1,
     "city": str(catalogue["city"].id), "country": str(catalogue["country"].id),
     "id": str(uuid4()), "is_active": True, "contributed_by": None, "opposite": None})
+  
   assert response.status_code == 200, response.text
   session.refresh(stop)
   assert (stop.name, stop.latitude, stop.longitude) == ("Renamed central", 9.1, 7.1)
@@ -219,16 +224,16 @@ def test_stop_update_changes_only_input_fields_and_keeps_audit(client, session, 
 
 def test_place_update_preserves_creator_and_records_action(client, session, catalogue):
   """Verify place input updates preserve ownership and the existing audit semantics."""
-  place = Place(name="Museum", latitude=9.3, longitude=7.3,
-    city=catalogue["city"].id, country=catalogue["country"].id, is_active=True,
-    description="A useful place description with enough detail for a visitor.", created_by=catalogue["user"].id)
+  place = Place(name="Museum", latitude=9.3, longitude=7.3, city=catalogue["city"].id, country=catalogue["country"].id, is_active=True, description="A useful place description with enough detail for a visitor.", created_by=catalogue["user"].id)
   session.add(place)
   session.commit()
+  
   response = client.put(f"/admin/places/update/{place.id}", json={
     "name": "Updated museum", "latitude": 9.4, "longitude": 7.4,
     "city": str(catalogue["city"].id), "country": str(catalogue["country"].id),
     "description": "An updated museum description with enough detail for visitors.",
     "is_active": False, "place_type": None, "created_by": None, "id": str(uuid4())})
+  
   assert response.status_code == 200, response.text
   session.refresh(place)
   assert (place.name, place.latitude, place.longitude, place.is_active) == ("Updated museum", 9.4, 7.4, False)
@@ -262,8 +267,10 @@ def test_stop_search_treats_wildcards_literally_and_pages_stably(client, session
     session.add(Stops(name=name, latitude=9.1 + index / 100, longitude=7.1,
       city=catalogue["city"].id, country=catalogue["country"].id))
   session.commit()
+  
   assert [item["name"] for item in client.get("/admin/stops/search", params={"name": "20%"}).json()] == ["Bay 20%"]
   assert [item["name"] for item in client.get("/admin/stops/search", params={"name": "_A"}).json()] == ["Bay _A"]
+  
   all_items = client.get("/admin/stops/search", params={"name": "Bay"}).json()
   second = client.get("/admin/stops/search", params={"name": "Bay", "offset": 1, "limit": 1}).json()
   assert second == all_items[1:2]
@@ -281,6 +288,7 @@ def test_stop_search_requires_administrator(session, catalogue, monkeypatch):
   app = FastAPI()
   app.include_router(admin.router)
   app.dependency_overrides[deps.get_db] = lambda: session
+  
   with ApiClient(app) as caller:
     assert caller.get("/admin/stops/search", params={"name": "Central"}).status_code == 401
     account = User(email="reader@example.com", hashed_password="test-only", is_superuser=False)

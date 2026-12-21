@@ -14,8 +14,8 @@ from app.api import deps
 from app.api.router import auth
 from app.core import security
 from app.core.config import settings
-from app.models import NewPassword, User, UserCreate, UserRegister, UserUpdate
-
+from app.models import User
+from app.schemas.accounts import NewPassword, UserCreate, UserRegister, UserUpdate
 
 @pytest.fixture
 def auth_session():

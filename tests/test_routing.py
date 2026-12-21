@@ -14,7 +14,8 @@ from app.api.lib.osm_lib import shortest_path, routing_sanity_checks, populate_e
 from app.api.lib.geometry import EARTH_RADIUS_M, haversine, haversine_m
 from app.api.lib.sage_engine import SageGraph, Loader, bump_graph_revision
 from app.api.lib.sage_lib import price_estimator, round_money
-from app.models import CachedStop, CachedRoute, OptimizerWeight, TripIn, Country, City, Stops, Route, TransportMode
+from app.schemas.routing import CachedStop, CachedRoute, OptimizerWeight, TripIn
+from app.models import Country, City, Stops, Route, TransportMode
 
 
 def _stop(latitude=0, longitude=0):
@@ -81,10 +82,12 @@ def test_snap_connectors_are_included_and_coverage_is_bounded():
   graph.add_edge(1, 2, length_m=111.195, maxspeed="36", road_penalty=3)
   road = RoadGraph(graph, max_snap_distance_m=50)
   journey = road.traverse((0.0001, 0), (0.0001, 0.001))
+  
   assert journey.coordinates[0] == (0.0001, 0)
   assert journey.coordinates[-1] == (0.0001, 0.001)
   assert journey.distance == pytest.approx(111.195 + journey.connector_distance)
   assert journey.distance < 150  # The cost multiplier is not a distance.
+  
   with pytest.raises(OutsideCoverage):
     road.snap((1, 1))
   with pytest.raises(OutsideCoverage):
@@ -109,9 +112,11 @@ def test_parallel_services_retain_selected_route_and_reject_unsafe_heuristic():
   cheap = _route(start, stop, time=20, price=100)
   fast = _route(start, stop, time=2, price=500)
   graph = SageGraph({start.id: start, stop.id: stop}, {start.id: (fast, cheap)})
+  
   assert graph.shortest_routes(start.id, stop.id, OptimizerWeight.PRICE) == (cheap,)
   assert graph.shortest_routes(start.id, stop.id, OptimizerWeight.TIME) == (fast,)
   assert graph.shortest_routes(start.id, start.id, OptimizerWeight.TIME) == ()
+  
   with pytest.raises(ValueError, match="overestimates"):
     graph.shortest_routes(start.id, stop.id, OptimizerWeight.TIME, lambda a, b: 100 if a != b else 0)
   with pytest.raises(FrozenInstanceError):
@@ -128,6 +133,7 @@ def test_graph_copies_mutable_inputs_and_freezes_adjacency():
   vertices.clear()
   services.clear()
   edges.clear()
+  
   assert graph.shortest_routes(start.id, stop.id, OptimizerWeight.PRICE) == (route,)
   with pytest.raises(TypeError):
     graph.vertices[start.id] = stop
@@ -143,26 +149,33 @@ def test_revision_reloads_other_worker_and_excludes_inactive_endpoints(session):
   city = City(name="Abuja", country=country.id)
   session.add(city)
   session.flush()
+
   start = Stops(name="A", latitude=9, longitude=7, city=city.id, country=country.id)
   stop = Stops(name="B", latitude=9.01, longitude=7, city=city.id, country=country.id)
   mode = TransportMode(name="Train")
+  
   session.add_all([start, stop, mode])
   session.flush()
   route = Route(start=start.id, end=stop.id, time=10, price=100, transport_modes=[mode])
   session.add(route)
   bump_graph_revision(session)
   session.commit()
+  
   first_worker, second_worker = Loader(), Loader()
   original = first_worker.ensure_current(session)
+  
   assert original.stops is original.graph.vertices
   assert second_worker.ensure_current(session).routes[route.id].price == 100
   assert first_worker.get_route_geometry(route.id).source == "straight_line_estimate"
   assert first_worker.get_route_geometry(route.id).distance > 0
+  
   stop.is_active = False
   session.add(stop)
   bump_graph_revision(session)
+  
   session.commit()
   current = second_worker.ensure_current(session)
+  
   assert current.revision == original.revision + 1
   assert not current.routes
   assert route.id in original.routes  # Published requests keep their original data.
@@ -175,12 +188,14 @@ def test_scalar_and_vector_distances_share_geographic_boundaries():
   first = np.array([[0, 0], [0, 0], [0, 0], [90, 0]])
   second = np.array([[0, 0], [0, 1e-10], [0, 90], [-90, 180]])
   distances = haversine_m(first[:, 0], first[:, 1], second[:, 0], second[:, 1])
+  
   assert np.all(np.isfinite(distances))
   assert distances[0] == 0
   assert 0 < distances[1] < 0.00002
   assert distances[2] == pytest.approx(np.pi * EARTH_RADIUS_M / 2)
   assert distances[3] == pytest.approx(np.pi * EARTH_RADIUS_M)
   assert [haversine(tuple(a), tuple(b)) for a, b in zip(first, second)] == pytest.approx(distances)
+  
   graph = nx.DiGraph()
   graph.add_node(1, lat=0, lon=0)
   graph.add_node(2, lat=0, lon=90)

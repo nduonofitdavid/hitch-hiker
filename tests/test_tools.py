@@ -11,6 +11,7 @@ def test_formatter_imports_without_command_arguments_and_preserves_pre(tmp_path,
   html = tmp_path / "sample.html"
   html.write_text("<html><body><pre>line one\n  line two</pre> <p>Text</p></body></html>")
   formatter.main([str(tmp_path)])
+  
   assert "line one\n  line two" in html.read_text()
   with pytest.raises(SystemExit) as missing:
     formatter.main([str(tmp_path / "missing")])

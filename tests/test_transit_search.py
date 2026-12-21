@@ -35,6 +35,7 @@ def test_mixed_parallel_edges_match_exhaustive_small_graphs(weight):
   random = Random(42)
   stops = vertices(5)
   ids = list(stops)
+  
   for _ in range(30):
     adjacency = {}
     edge_id = 1000
@@ -42,6 +43,7 @@ def test_mixed_parallel_edges_match_exhaustive_small_graphs(weight):
       for end in ids:
         if start == end or random.random() > .35:
           continue
+  
         ride = CachedRoute(UUID(int=edge_id), start, end, random.randint(1, 30), random.randint(0, 50) / 10, ("Bus",))
         adjacency.setdefault(start, []).append(ride)
         if random.random() < .5:
@@ -49,6 +51,7 @@ def test_mixed_parallel_edges_match_exhaustive_small_graphs(weight):
           walk = CachedWalkingSegment(ride.id, start, end, random.randint(1, 30), ((7, 9), (7.01, 9)), 100)
           adjacency[start].append(walk)
         edge_id += 1
+  
     graph = SageGraph(stops, adjacency)
     for start in ids:
       for end in ids:

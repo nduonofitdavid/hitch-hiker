@@ -15,11 +15,14 @@ def lookup_client(session, monkeypatch):
   """Provide an authenticated client for lookup and user-summary endpoints."""
   monkeypatch.setattr(limiter, "enabled", False)
   account = User(email="traveller@example.com", hashed_password="test-only")
+  
   session.add(account)
   session.commit()
+  
   app = FastAPI()
   for router in (places.router, user.router, ye.router):
     app.include_router(router)
+  
   app.dependency_overrides[deps.get_db] = lambda: session
   app.dependency_overrides[deps.get_current_user] = lambda: account
   with ApiClient(app) as client:
@@ -40,10 +43,12 @@ def test_city_names_are_scoped_to_country(lookup_client, session):
   """Verify identically named cities can be selected within their countries."""
   client, _ = lookup_client
   countries = [Country(name="One"), Country(name="Two")]
+  
   session.add_all(countries)
   session.flush()
   session.add_all([City(name="Springfield", country=country.id) for country in countries])
   session.commit()
+  
   result = client.get("/ye/city", params={"name": "springfield", "country_id": str(countries[0].id)})
   assert len(result.json()) == 1
 
@@ -54,6 +59,7 @@ def test_lookups_list_modes_and_place_types_in_name_order(lookup_client, session
   session.add_all([TransportMode(name="Train"), TransportMode(name="Bus"),
     PlaceType(name="Museum", description="A place containing historical collections.")])
   session.commit()
+  
   assert [mode["name"] for mode in client.get("/ye/transport-modes").json()] == ["Bus", "Train"]
   assert client.get("/ye/place-types").json()[0]["name"] == "Museum"
 
@@ -64,6 +70,7 @@ def test_zero_trip_statistics_are_safe(lookup_client, session):
   session.add(UserStats(user_id=account.id, no_of_trips=0, distance_covered=0, total_spent=0, total_time=0))
   session.commit()
   response = client.get("/user/stats")
+  
   assert response.status_code == 200
   assert response.json()["average_time"] == 0
 
