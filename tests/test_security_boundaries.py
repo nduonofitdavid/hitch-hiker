@@ -1,7 +1,6 @@
 """Verify account, response, ownership and moderation security through HTTP."""
 
 from datetime import timedelta
-from uuid import UUID
 
 import pytest
 from sqlalchemy import event
@@ -12,9 +11,8 @@ from app import crud, main
 from app.api import deps
 from app.api.lib.sage_engine import reset_routing
 from app.core import security
-from app.core.config import settings
 from app.core.rlimiter import limiter
-from app.models import User, TripStore, Country, City, Stops, Place, Contributor, ContributorRecord, Route, TransportMode
+from app.models import TripStore, Country, City, Stops, Place, Contributor, ContributorRecord, Route, TransportMode
 from app.schemas import UserCreate, ContributorAction, ContributionStatus, UserUpdate
 
 

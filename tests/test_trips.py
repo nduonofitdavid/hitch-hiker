@@ -41,6 +41,7 @@ def transport(session, monkeypatch):
   session.commit()
   app = FastAPI()
   app.include_router(trip.router)
+  app.state.routing_ready=True
   app.dependency_overrides[get_db] = lambda: session
   app.dependency_overrides[get_current_user] = lambda: user
   with ApiClient(app) as client:

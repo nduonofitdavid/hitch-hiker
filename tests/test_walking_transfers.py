@@ -45,7 +45,7 @@ def corridor(session, monkeypatch):
   app = FastAPI()
   for router in (trip.router, walking.router, admin_router.router):
     app.include_router(router)
-
+  app.state.routing_ready=True
   app.dependency_overrides[get_db] = lambda: session
   app.dependency_overrides[get_current_user] = lambda: admin
   payload = {"from_stop_id": str(a.id), "to_stop_id": str(b.id), "time": 4, "geometry": [[a.longitude, a.latitude], [a.longitude - .001, 9.001], [b.longitude, b.latitude]]}
