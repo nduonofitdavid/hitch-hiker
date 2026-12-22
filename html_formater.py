@@ -2,7 +2,7 @@
 
 import os
 import argparse
-from htmlmin import minify
+import minify_html
 
 
 def format_document(dir: str):
@@ -14,7 +14,7 @@ def format_document(dir: str):
       if not entry.name.lower().endswith(".html"): continue
       with open(entry.path, encoding="utf-8") as file:
         html = file.read()
-      one_line = minify(html, remove_comments=True, reduce_empty_attributes=True, keep_pre=True)
+      one_line = minify_html.minify(html, minify_css=True, minify_js=True)
       with open(entry.path, 'w', encoding="utf-8") as file:
         file.write(one_line)
     elif entry.is_dir():

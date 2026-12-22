@@ -1,21 +1,21 @@
 """Curated pedestrian links; administrator writes are reviewed publication."""
 
 import uuid
-from fastapi import APIRouter, Query, Request, HTTPException
+from fastapi import APIRouter, Query, Request, HTTPException, Depends
 from sqlmodel import select
 
-from app.api.deps import AdminDep, SessionDep
+from app.api.deps import AdminDep, SessionDep, get_current_superuser
 from app.core.rlimiter import limiter
 from app.models import WalkingSegment
 from app.schemas import WalkingSegmentIn, WalkingSegmentOut, AdminAction
 from app.services.walking import validate_walking_submission, publish_segment
 
-router = APIRouter(prefix="/admin/walking-segments", tags=["walking"])
+router = APIRouter(prefix="/admin/walking-segments", tags=["walking"], dependencies=[Depends(get_current_superuser)])
 
 
 @router.get("", response_model=list[WalkingSegmentOut])
 @limiter.limit("10/minute")
-def list_segments(request: Request, session: SessionDep, admin: AdminDep, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
+def list_segments(request: Request, session: SessionDep, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
   """List curated links, including inactive paths awaiting republication."""
   query = select(WalkingSegment).order_by(WalkingSegment.id).offset(offset).limit(limit)
   return session.exec(query).all()
@@ -37,6 +37,7 @@ def update_segment(request: Request, session: SessionDep, admin: AdminDep, segme
   validate_walking_submission(session, payload)
   query = select(WalkingSegment).where(WalkingSegment.id == segment_id).with_for_update()
   segment = session.exec(query.execution_options(populate_existing=True)).first()
+  
   if segment is None:
     raise HTTPException(status_code=404, detail="Walking segment not found")
   return publish_segment(session, admin, segment, payload)
@@ -49,6 +50,7 @@ def set_segment_activity(request: Request, session: SessionDep, admin: AdminDep,
   segment = session.get(WalkingSegment, segment_id)
   if segment is None:
     raise HTTPException(status_code=404, detail="Walking segment not found")
+  
   payload = WalkingSegmentIn.model_validate(segment).model_copy(update={"is_active": is_active})
   if is_active:
     validate_walking_submission(session, payload)

@@ -41,7 +41,7 @@ class City(CityBase, table=True):
 
 class Stops(SQLModel, table=True):
   id: uuid.UUID | None = Field(default_factory=uuid.uuid4, primary_key=True)
-  name: str = Field(max_length=128)
+  name: str = Field(max_length=128, index=True, unique=True)
   latitude: Latitude
   longitude: Longitude
   opposite: uuid.UUID | None = Field(default=None, foreign_key="stops.id", index=True)

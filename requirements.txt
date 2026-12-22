@@ -51,6 +51,7 @@ matplotlib-inline==0.2.2
 mdit-py-plugins==0.6.1
 mdurl==0.1.2
 memray==1.20.0
+minify_html==0.18.1
 nest-asyncio2==1.7.2
 networkx==3.6.1
 numpy==2.4.6

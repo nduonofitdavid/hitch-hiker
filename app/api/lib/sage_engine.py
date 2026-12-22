@@ -13,7 +13,7 @@ from sqlmodel import select, Session
 from sqlalchemy.orm import selectinload
 
 from app.models import Stops, Route, GraphRevision, WalkingSegment
-from app.schemas import OptimizerWeight, CachedRoute, CachedStop, CachedWalkingSegment
+from app.schemas import CachedRoute, CachedStop, CachedWalkingSegment
 from app.api.lib.geometry import haversine
 from app.api.lib.osm_engine import initialize_road_graph, reset_road_graph, route_coordinates, OutsideCoverage, RoutingUnavailable
 

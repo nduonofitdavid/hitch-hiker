@@ -15,11 +15,13 @@ router = APIRouter(prefix='/ye', tags=["ye"])
 
 @router.get("/stops", response_model=list[StopsOut], dependencies=[Depends(get_current_user)])
 @limiter.limit("5/minute")
-def get_stops(request: Request, session: SessionDep, stop_id: uuid.UUID | None=None, country: uuid.UUID|None=None, city: uuid.UUID|None=None, offset: int=Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
+def get_stops(request: Request, session: SessionDep, name: str | None = None, stop_id: uuid.UUID | None=None, country: uuid.UUID|None=None, city: uuid.UUID|None=None, offset: int=Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
   """List active stops matching the supplied location filters in name order."""
   query = select(Stops).where(Stops.is_active == True)
   if stop_id:
     query = query.where(Stops.id == stop_id)
+  if name:
+    query = query.where(Stops.name.ilike(f"%{name}%"))
   if country:
     query = query.where(Stops.country == country)
   if city:

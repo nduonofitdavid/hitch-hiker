@@ -9,7 +9,7 @@ from sqlalchemy import update
 from app.api.deps import SessionDep, CurrentUser
 from app.models import TripStore, UserStats
 from app.schemas import TripIn, OptimizerWeight, TripOut, TripStatus, RouteBlock, RouteTripOut, StopTripOut, get_datetime_utc
-from app.api.lib.sage_engine import loader, RoutingSnapshot
+from app.api.lib.sage_engine import loader
 from app.api.lib.geometry import haversine
 from app.api.lib.sage_lib import price_estimator
 from app.api.lib.osm_engine import route_coordinates, OutsideCoverage, RoutingUnavailable
@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.core.rlimiter import limiter
 
 from app.services.transit_planning import select_transit_plan
-from app.services.itineraries import _stop_out, _transit_blocks, _trip_totals, _save_trip
+from app.services.itineraries import _stop_out, _transit_blocks, _save_trip
 
 router = APIRouter(prefix="/trip", tags=["trip"])
 
@@ -42,11 +42,15 @@ def _road_journey(start, stop, mode="car"):
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No road connection was found between these locations")
   return journey
 
+def _ensure_routing_available(request: Request):
+  if not request.app.state.routing_ready: raise HTTPException(detail="The routing service is currently unavailable", status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+  
 
 @router.post('/', response_model=TripOut, status_code=status.HTTP_200_OK)
 @limiter.limit("5/minute")
 def get_directions(request: Request, session: SessionDep, user: CurrentUser, start_id: uuid.UUID, end_id: uuid.UUID, optimize_by: OptimizerWeight=OptimizerWeight.PRICE):
   """Find a connection through active transport stops and recorded services."""
+  _ensure_routing_available(request)
   snapshot = _current_snapshot(session)
   start_stop, end_stop = snapshot.stops.get(start_id), snapshot.stops.get(end_id)
   if start_stop is None or end_stop is None:
@@ -62,6 +66,7 @@ def get_directions(request: Request, session: SessionDep, user: CurrentUser, sta
 @limiter.limit("5/minute")
 def get_direction_default(request: Request, session: SessionDep, payload: TripIn, user: CurrentUser):
   """Estimate a car journey; distances are metres, time minutes and fares NGN."""
+  _ensure_routing_available(request)
   start = (payload.start_latitude, payload.start_longitude)
   stop = (payload.stop_latitude, payload.stop_longitude)
   journey = _road_journey(start, stop)
@@ -126,6 +131,7 @@ def _walking_connectors(coord, candidates, *, to_stops):
 @limiter.limit("5/minute")
 def get_direction_transit(request: Request, session: SessionDep, payload: TripIn, user: CurrentUser, optimize_by: OptimizerWeight=OptimizerWeight.PRICE):
   """Connect coordinates to nearby boarding stops with walking segments."""
+  _ensure_routing_available(request)
   snapshot = _current_snapshot(session)
   start, stop = (payload.start_latitude, payload.start_longitude), (payload.stop_latitude, payload.stop_longitude)
   if not snapshot.stops:
@@ -148,6 +154,7 @@ def get_direction_transit(request: Request, session: SessionDep, payload: TripIn
 @limiter.limit("5/minute")
 def mark_complete(request: Request, session: SessionDep, trip_id: uuid.UUID, user: CurrentUser):
   """Complete once, updating statistics in the same database transaction."""
+  _ensure_routing_available(request)
   try:
     changed = session.execute(update(TripStore).where(
       TripStore.id == trip_id, TripStore.user_id == user.id, TripStore.trip_status == TripStatus.PENDING,
