@@ -84,11 +84,9 @@ def recover_password(
 def send_recovery_email(email, user_id, token_version):
   """Capture only scalar account values; SMTP must not delay the HTTP response."""
 
-
   def prepare():
     token = generate_password_reset_token(user_id=user_id, token_version=token_version)
     return generate_reset_password_email(email_to=email, email=email, token=token)
-
 
   notify_by_email(email_to=email, prepare=prepare)
 

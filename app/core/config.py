@@ -24,6 +24,7 @@ class Settings(BaseSettings):
   ACCESS_TOKEN_EXPIRES_MINUTES: int = Field(default=60 * 24 * 8, gt=0)
   FRONTEND_HOST: str = "http://localhost:5173"
   PROJECT_NAME: str
+  HITCH_HIKER_LOGO_URL: str
   DATABASE_URL: PostgresDsn
   OPTIMISTIC_SPEED: float = Field(gt=0, allow_inf_nan=False)
   STANDARD_PRICE: float = Field(ge=0, allow_inf_nan=False)

@@ -84,7 +84,7 @@ def generate_test_email(email_to: str) -> EmailData:
   """Build a test email for checking configured message delivery."""
   project_name = settings.PROJECT_NAME
   subject = f"{project_name} - Test email"
-  html_context = render_email_template(template_name="test_email.html", context={"project_name": settings.PROJECT_NAME, "email": email_to})
+  html_context = render_email_template(template_name="test_email.html", context={"project_name": settings.PROJECT_NAME, "email": email_to, 'logo': settings.HITCH_HIKER_LOGO_URL})
   return EmailData(html_content=html_context, subject=subject)
 
 
@@ -93,7 +93,7 @@ def generate_reset_password_email(email_to: str, email: str, token: str) -> Emai
   project_name = settings.PROJECT_NAME
   subject = f"{project_name} - Password recovery for user {email}"
   link = f"{settings.FRONTEND_HOST}/reset-password?token={token}"
-  html_content = render_email_template(template_name="reset_password.html", context={"project_name": settings.PROJECT_NAME, "username": email, "email": email_to, "valid_hours": settings.EMAIL_RESET_TOKEN_EXPIRE_HOURS, "link": link})
+  html_content = render_email_template(template_name="reset_password.html", context={"project_name": settings.PROJECT_NAME, "username": email, "email": email_to, "valid_hours": settings.EMAIL_RESET_TOKEN_EXPIRE_HOURS, "link": link, "logo": settings.HITCH_HIKER_LOGO_URL})
   return EmailData(html_content=html_content, subject=subject)
 
 
@@ -101,7 +101,7 @@ def generate_new_account_email(email_to: str, username: str) -> EmailData:
   """Build a welcome email with the account name and application link."""
   project_name = settings.PROJECT_NAME
   subject = f"{project_name} - New account for user {username}"
-  html_content = render_email_template(template_name="new_account.html", context={"project_name": settings.PROJECT_NAME, "username": username, "email": email_to, "link": settings.FRONTEND_HOST})
+  html_content = render_email_template(template_name="new_account.html", context={"project_name": settings.PROJECT_NAME, "username": username, "email": email_to, "link": settings.FRONTEND_HOST, "logo": settings.HITCH_HIKER_LOGO_URL})
   return EmailData(html_content=html_content, subject=subject)
 
 
@@ -109,13 +109,13 @@ def generate_new_contributor_email(email_to: str, username: str) -> EmailData:
   """Build a registration email for a newly created contributor profile."""
   project_name = settings.PROJECT_NAME
   subject = f"{project_name} - New contributor account for user {username}"
-  html_content = render_email_template(template_name="reg_contributor.html", context={"project_name": settings.PROJECT_NAME, "link": settings.FRONTEND_HOST})
+  html_content = render_email_template(template_name="reg_contributor.html", context={"project_name": settings.PROJECT_NAME, "link": settings.FRONTEND_HOST, "logo": settings.HITCH_HIKER_LOGO_URL})
   return EmailData(html_content=html_content, subject=subject)
 
 
 def generate_contributor_approved_email() -> EmailData:
   """Build the notification that a contributor profile has been enabled."""
-  html_content = render_email_template(template_name="approved_contributor.html", context={"project_name": settings.PROJECT_NAME, "link": settings.FRONTEND_HOST})
+  html_content = render_email_template(template_name="approved_contributor.html", context={"project_name": settings.PROJECT_NAME, "link": settings.FRONTEND_HOST, "logo": settings.HITCH_HIKER_LOGO_URL})
   return EmailData(html_content=html_content, subject=f"{settings.PROJECT_NAME} - Contributor approved")
 
 
