@@ -14,12 +14,8 @@ from app.api.lib.geometry import haversine
 from app.api.lib.osm_lib import populate_edge_length, routing_sanity_checks, validate_routing_graph, shortest_path, get_coords_osm
 
 
-class RoutingUnavailable(ValueError):
-  pass
-
-
-class OutsideCoverage(ValueError):
-  pass
+class RoutingUnavailable(ValueError): pass
+class OutsideCoverage(ValueError): pass
 
 
 class DirectedGraphBuilder(osmium.SimpleHandler):

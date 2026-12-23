@@ -24,11 +24,7 @@ from app.services.walking import cached_walking
 class SageGraph:
   """A directed graph whose path reconstruction retains the chosen service."""
 
-  def __init__(
-    self, vertices: Mapping[uuid.UUID, CachedStop],
-    edges: Mapping[uuid.UUID, Sequence[CachedRoute | CachedWalkingSegment]],
-  ):
-    """Copy stops and outgoing services into read-only graph mappings."""
+  def __init__(self, vertices: Mapping[uuid.UUID, CachedStop], edges: Mapping[uuid.UUID, Sequence[CachedRoute | CachedWalkingSegment]]):
     self.vertices = MappingProxyType(dict(vertices))
     self.edges = MappingProxyType({key: tuple(sorted(routes, key=edge_identity)) for key, routes in edges.items()})
 
@@ -173,10 +169,7 @@ class Loader:
           return snapshot
       raise RoutingUnavailable("Transit data changed while loading; retry the request")
 
-  def get_route_geometry(
-    self, route: CachedRoute | CachedWalkingSegment | uuid.UUID,
-    snapshot: RoutingSnapshot | None=None,
-  ) -> RouteGeometry:
+  def get_route_geometry(self, route: CachedRoute | CachedWalkingSegment | uuid.UUID, snapshot: RoutingSnapshot | None=None) -> RouteGeometry:
     """Cache service geometry with physical distance and an explicit approximation source."""
     snapshot = snapshot or self._snapshot
     if isinstance(route, CachedWalkingSegment):
@@ -184,6 +177,7 @@ class Loader:
       return RouteGeometry(coords, route.distance, "reviewed_walking")
     if isinstance(route, uuid.UUID):
       route = snapshot.routes[route]
+    
     start, stop = snapshot.stops[route.start], snapshot.stops[route.end]
     key = (snapshot.revision, route.id, start.get_coords(), stop.get_coords(), route.transport_modes)
     with self._lock:
@@ -220,7 +214,6 @@ loader = Loader()
 def initialize_routing(session: Session | None=None) -> RoutingSnapshot:
   """Initialize car and walking road graphs and load the active transit snapshot."""
   initialize_road_graph()
-  initialize_road_graph(mode="walk")
   if session is not None:
     return loader.refresh(session)
   from app.core.db import engine
